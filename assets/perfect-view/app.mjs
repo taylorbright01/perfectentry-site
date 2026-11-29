@@ -7,6 +7,7 @@ import { PerfectViewChart } from './chart.mjs?v=site-20261104';
 import { config } from './config.mjs?v=private-20261021-main-1';
 import { registerCustomIndicators } from './custom-indicators.mjs?v=private-20261021-main-1';
 registerCustomIndicators(indicators);
+import { readSignals, entryMarkers } from './currencyai-signals.mjs?v=20261129';
 import { Account } from './account.mjs?v=private-20261021-main-1';
 import { validateLayout } from './layouts.mjs?v=private-20261021-main-1';
 import { CdnFeed, nextCdnCheck,archiveBase } from './cdn.mjs?v=private-20261021-main-1';
@@ -291,9 +292,36 @@ function useDemo(symbol = preferences.symbol, restoreViewport = false) {
   if (!['EURUSD', 'GBPUSD', 'USDJPY', 'XAUUSD'].includes(symbol)) symbol = 'EURUSD';
   useDataset({ symbol, baseTimeframe: 60, candles: createDemoBars(symbol) }, 'demo', 'demo', { restoreViewport });
 }
+let signalRows=[],lastStudyModels=[],signalTarget='',signalRequest=0,signalEnabled=false;
+function signalFrame(){return preferences.timeframe===60?'1min':preferences.timeframe===300?'5min':'';}
+function signalScope(){return signalEnabled && kind==='feed' && signalFrame() ? dataset.symbol+'/'+signalFrame() : '';}
+function paintSignals(){
+  const markers=signalTarget===signalScope() && signalTarget && (!config.requireMembership || account.access?.signals)
+    ?entryMarkers(signalRows,dataset.symbol,signalFrame(),chart.bars):[];
+  chart.setModels(markers.length?[...lastStudyModels,{id:'currencyai',key:'currencyai',title:'CurrencyAI',pane:'price',markers}]:lastStudyModels);
+}
+async function refreshSignals(force=false){
+  const target=signalScope();
+  if(!force && target===signalTarget)return;
+  const id=++signalRequest;
+  if(target!==signalTarget){signalRows=[];signalTarget=target;paintSignals();}
+  if(!target || document.hidden)return;
+  try{
+    const rows=await readSignals(config,account,dataset.symbol,signalFrame());
+    if(id!==signalRequest||target!==signalScope())return;
+    signalRows=rows;paintSignals();
+  }catch(error){if(id===signalRequest){signalRows=[];paintSignals();announce(error.message);}}
+}
+$('currencyai-signals').addEventListener('click',()=>{
+  signalEnabled=!signalEnabled;$('currencyai-signals').setAttribute('aria-pressed',String(signalEnabled));
+  if(signalEnabled&&!signalScope())announce('CurrencyAI entries appear on live M1 and M5 charts.');
+  refreshSignals(true);
+});
+setInterval(()=>{if(signalEnabled&&!document.hidden)refreshSignals(true);},30000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&signalEnabled)refreshSignals(true);});
 function applyStudyModels(models){
   for(const m of models){const row=[...document.querySelectorAll('[data-study-warning]')].find(e=>e.dataset.studyWarning===m.key);if(row){row.textContent=[...new Set(m.warnings??[])].join(' ');row.hidden=!row.textContent;}}
-  chart.setModels(models);updateStudyValues(chart.readout());
+  lastStudyModels=models;paintSignals();refreshSignals();updateStudyValues(chart.readout());
 }
 function calculateStudies() {
   clearTimeout(remoteTimer);remoteController?.abort();
